@@ -1,0 +1,28 @@
+version: 2
+
+sources:
+  - name: raw_pii
+    database: reynold-wealthtech-bq
+    schema: raw_pii
+    description: "GDPR-isolated dataset containing restricted European client PII."
+    tables:
+      - name: clients_pii
+        columns:
+          - name: client_id
+            tests: [unique, not_null]
+
+  - name: raw_wealthtech
+    database: reynold-wealthtech-bq
+    schema: raw_wealthtech
+    description: "Core wealth management ledger, market data, and FX rates."
+    tables:
+      - name: clients_metadata
+        columns:
+          - name: client_id
+            tests: [unique, not_null]
+      - name: market_prices_daily
+      - name: ecb_fx_rates_daily
+      - name: transactions_ledger
+        columns:
+          - name: transaction_id
+            tests: [unique, not_null]

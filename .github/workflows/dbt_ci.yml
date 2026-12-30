@@ -1,0 +1,43 @@
+name: dbt CI - Lint & Parse
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  lint-and-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dbt-bigquery & sqlfluff
+        run: |
+          pip install --upgrade pip
+          pip install dbt-bigquery sqlfluff sqlfluff-templater-dbt
+
+      - name: Validate dbt project syntax (dbt parse)
+        working-directory: ./wealthtech_analytics
+        env:
+          GCP_PROJECT_ID: ci-placeholder-project
+        run: |
+          mkdir -p ~/.dbt
+          cat << 'PROFILE' > ~/.dbt/profiles.yml
+          wealthtech_analytics:
+            target: ci
+            outputs:
+              ci:
+                type: bigquery
+                method: oauth
+                project: ci-placeholder-project
+                dataset: dbt_ci
+                threads: 2
+                location: EU
+          PROFILE
+          dbt parse
