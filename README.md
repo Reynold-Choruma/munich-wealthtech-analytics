@@ -2,9 +2,66 @@
 
 An end-to-end, GDPR-compliant **Analytics Engineering** pipeline modeled after a European digital wealth manager. Built on **Google BigQuery (EU)** and **dbt Core**, this project transforms raw multi-currency client ledgers, real ETF market data (`yfinance`), and daily `EUR` FX rates into **CFA Level I–aligned portfolio performance and risk marts**.
 
+---
+
+## System Architecture
+
+```text
+[yfinance ETFs + EUR FX]  ──┐
+[Synthetic German Ledger] ──┼──► BigQuery (EU: raw_wealthtech & raw_pii)
+                            │
+                            ▼
+              ┌───────────────────────────┐
+              │       dbt Core (SQL)      │
+              ├───────────────────────────┤
+              │ 1. Staging (stg_)         │ ──► SHA-256 PII hashing, deduplication
+              │ 2. Snapshots (SCD Type 2) │ ──► MiFID II risk-tier audit history
+              │ 3. Intermediate (int_)    │ ──► Calendar spine, weekend forward-fill, TWR
+              │ 4. Marts (dim_ & fct_)    │ ──► Partitioned NAV fact & Sharpe/Drawdown mart
+              └───────────────────────────┘
+                            │
+                            ▼
+              [GitHub Actions CI/CD] + [Looker Studio BI]
+```
+
+---
+
 ## Key Analytics Engineering & CFA Highlights
-1. **Continuous Calendar Spine & Market Holiday Forward-Fill (`int_daily_prices_filled`):** Uses BigQuery `GENERATE_DATE_ARRAY` and `LAST_VALUE(... IGNORE NULLS)` to carry Friday closing prices and FX rates across weekends/holidays.
-2. **CFA-Compliant Time-Weighted Return (`int_twr_subperiods` & `mart_cfa_performance_metrics`):** Eliminates external cash-flow distortion (*Sparpläne*) and computes rolling 30-day annualized volatility, Max Drawdown, and Sharpe Ratio.
-3. **GDPR-by-Design (`macros/gdpr_forget_client.sql`):** Isolates raw PII in a restricted `raw_pii` BigQuery dataset (`EU`) and exposes only SHA-256 `client_key` hashes in analytics marts.
-4. **MiFID II SCD Type 2 (`snapshots/snap_client_risk_profile.sql`):** Tracks historical client risk-profile changes for point-in-time suitability audits.
-5. **BigQuery Optimization & Reconciliation (`tests/assert_nav_reconciliation.sql`):** Incremental fact table partitioned by `valuation_date` and clustered by `client_key`, guarded by a cent-level NAV reconciliation test.
+
+1. **Continuous Calendar Spine & Market Holiday Forward-Fill (`int_daily_prices_filled`):**
+   * Uses BigQuery `GENERATE_DATE_ARRAY` and `LAST_VALUE(... IGNORE NULLS)` window functions to carry Friday closing ETF prices and FX rates across weekends and exchange holidays.
+2. **CFA-Compliant Time-Weighted Return (`int_twr_subperiods` & `mart_cfa_performance_metrics`):**
+   * Eliminates distortion from external client deposits and monthly *Sparpläne* by geometrically linking daily sub-period returns: $R_t = \frac{V_{\text{end}} - (V_{\text{start}} + CF_t)}{V_{\text{start}} + CF_t}$.
+   * Computes rolling **30-day annualized volatility** ($\sigma \times \sqrt{252}$), **Maximum Drawdown**, and **Sharpe Ratio** benchmarked against the ECB €STR risk-free rate.
+3. **GDPR-by-Design & Right to be Forgotten (`macros/gdpr_forget_client.sql`):**
+   * Isolates raw names and IBANs in a restricted `raw_pii` BigQuery dataset (`EU` region) and exposes only SHA-256 `client_key` hashes in analytics marts. Includes a runnable dbt macro (`dbt run-operation gdpr_forget_client`) to purge individual client PII upon request.
+4. **MiFID II Slowly Changing Dimensions (`snapshots/snap_client_risk_profile.sql`):**
+   * Tracks historical changes to client risk profiles (`Conservative` → `Growth`) to support point-in-time suitability audits.
+5. **Warehouse Cost Optimization & Financial Reconciliation (`tests/assert_nav_reconciliation.sql`):**
+   * Configures `fct_daily_portfolio_valuation` as an **incremental model** partitioned by `valuation_date` and clustered by `client_key` (mirroring Databricks Delta Lake partitioning/Z-Ordering), guarded by a singular test asserting zero cent-level divergence between cash + holdings and total NAV.
+
+---
+
+## Data Model (Star Schema)
+
+* **`dim_clients`:** Anonymized European retail wealth client attributes (`city`, `risk_profile`, `management_fee_bps`).
+* **`fct_daily_portfolio_valuation`:** Incremental daily grain (`client_key` × `valuation_date`) tracking `cash_balance_eur`, `holdings_market_value_eur`, `total_nav_eur`, `external_cash_flow_eur`, and `daily_twr_return`.
+* **`mart_cfa_performance_metrics`:** Executive risk & return summary reporting `cumulative_twr_pct`, `annualized_volatility_pct`, `max_drawdown_pct`, and `sharpe_ratio_proxy`.
+
+---
+
+## How to Run Locally
+
+```bash
+# 1. Authenticate with Google Cloud & install dependencies
+gcloud auth application-default login
+pip install -r requirements.txt
+
+# 2. Ingest real ETF prices, FX rates, and synthetic ledger into BigQuery (EU)
+python ingestion/load_to_bigquery.py
+
+# 3. Build all dbt models, snapshots, and financial reconciliation tests
+cd wealthtech_analytics
+dbt build --full-refresh
+dbt docs generate && dbt docs serve
+```
