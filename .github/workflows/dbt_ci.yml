@@ -24,8 +24,6 @@ jobs:
 
       - name: Validate dbt project syntax (dbt parse)
         working-directory: ./wealthtech_analytics
-        env:
-          GCP_PROJECT_ID: ci-placeholder-project
         run: |
           mkdir -p ~/.dbt
           cat << 'PROFILE' > ~/.dbt/profiles.yml
