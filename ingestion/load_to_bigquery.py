@@ -66,6 +66,7 @@ for ticker, (isin, name, asset_class, ccy) in etfs.items():
     hist = yf.download(ticker, start=START_DATE, end=END_DATE, progress=False, auto_adjust=True)
     if isinstance(hist.columns, pd.MultiIndex):
         hist.columns = hist.columns.get_level_values(0)
+    hist = hist.dropna(subset=["Close"])
     for dt, row in hist.iterrows():
         price_rows.append({
             "price_date": dt.date(),
@@ -86,6 +87,7 @@ for ccy in ["USD", "CHF"]:
     fx_hist = yf.download(f"EUR{ccy}=X", start=START_DATE, end=END_DATE, progress=False, auto_adjust=True)
     if isinstance(fx_hist.columns, pd.MultiIndex):
         fx_hist.columns = fx_hist.columns.get_level_values(0)
+    fx_hist = fx_hist.dropna(subset=["Close"])
     for dt, r in fx_hist.iterrows():
         ecb_rows.append({
             "rate_date": dt.date(),
@@ -112,62 +114,47 @@ price_lookup = df_prices.set_index(["price_date", "isin"])["close_price"].to_dic
 isin_ccy = {v[0]: v[3] for v in etfs.values()}
 isins = list(isin_ccy.keys())
 
+# FX rate (units per 1 EUR) for every trading day, carried forward over gaps
+fx_wide = (df_fx.pivot(index="rate_date", columns="quote_currency", values="fx_rate_per_eur")
+           .sort_index().ffill())
+fx_wide = fx_wide.reindex(sorted(set(fx_wide.index) | set(trading_days))).ffill().bfill()
+
+# First trading day of each month = savings plan date
+plan_days = {}
+for d in trading_days:
+    plan_days.setdefault((d.year, d.month), d)
+plan_days = sorted(plan_days.values())
+
 ledger_rows = []
-tx_counter = 1
+
+def add(cid, dt, tx_type, isin, qty, price, ccy, fee):
+    ledger_rows.append({
+        "transaction_id": f"TX-{len(ledger_rows) + 1:06d}",
+        "client_id": cid,
+        "trade_date": dt,
+        "transaction_type": tx_type,
+        "isin": isin,
+        "quantity": qty,
+        "execution_price_local": price,  # for DEPOSIT rows: the EUR amount
+        "local_currency": ccy,
+        "fee_local": fee
+    })
 
 for cid in df_meta["client_id"]:
-    # Initial EUR deposit on first trading day
-    init_date = trading_days[0]
     init_cash = random.choice([10000.0, 25000.0, 50000.0, 100000.0])
-    ledger_rows.append({
-        "transaction_id": f"TX-{tx_counter:06d}",
-        "client_id": cid,
-        "trade_date": init_date,
-        "transaction_type": "DEPOSIT",
-        "isin": None,
-        "quantity": 0.0,
-        "execution_price_local": 0.0,
-        "local_currency": "EUR",
-        "fee_local": 0.0
-    })
-    tx_counter += 1
+    for i, dt in enumerate(plan_days):
+        deposit_eur = init_cash if i == 0 else init_cash * 0.05
+        invest_eur = init_cash * (0.4 if i == 0 else 0.04)
+        add(cid, dt, "DEPOSIT", None, 0.0, deposit_eur, "EUR", 0.0)
 
-    # Buy initial ETF basket + periodic monthly savings plan (Sparplan!)
-    for idx, dt in enumerate(trading_days):
-        if idx == 0 or (dt.day <= 5 and idx % 20 == 0):
-            if idx > 0:
-                ledger_rows.append({
-                    "transaction_id": f"TX-{tx_counter:06d}",
-                    "client_id": cid,
-                    "trade_date": dt,
-                    "transaction_type": "DEPOSIT",
-                    "isin": None,
-                    "quantity": 0.0,
-                    "execution_price_local": init_cash * 0.05,
-                    "local_currency": "EUR",
-                    "fee_local": 0.0
-                })
-                tx_counter += 1
-            chosen_isin = random.choice(isins)
-            px = price_lookup.get((dt, chosen_isin))
-            if px:
-                qty = round((init_cash * (0.4 if idx == 0 else 0.04)) / px, 4)
-                ledger_rows.append({
-                    "transaction_id": f"TX-{tx_counter:06d}",
-                    "client_id": cid,
-                    "trade_date": dt,
-                    "transaction_type": "BUY",
-                    "isin": chosen_isin,
-                    "quantity": qty,
-                    "execution_price_local": px,
-                    "local_currency": isin_ccy[chosen_isin],
-                    "fee_local": 1.99
-                })
-                tx_counter += 1
+        # only choose among ETFs whose exchange was open that day
+        isin = random.choice([x for x in isins if (dt, x) in price_lookup])
+        px = price_lookup[(dt, isin)]
+        ccy = isin_ccy[isin]
+        fx = float(fx_wide.at[dt, ccy])
+        add(cid, dt, "BUY", isin, round(invest_eur * fx / px, 4), px, ccy, 1.99)
 
-# Fix initial deposit cash amount storage in execution_price_local for consistency
 df_ledger = pd.DataFrame(ledger_rows)
-df_ledger.loc[(df_ledger["transaction_type"] == "DEPOSIT") & (df_ledger["execution_price_local"] == 0.0), "execution_price_local"] = 25000.0
 
 # 6. Upload all tables to BigQuery
 uploads = [
