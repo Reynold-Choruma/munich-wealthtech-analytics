@@ -1,6 +1,6 @@
-# Munich WealthTech & CFA Portfolio Analytics Engine (BigQuery + dbt Core)
+# Munich WealthTech Portfolio Analytics Engine (BigQuery + dbt Core)
 
-An end-to-end, GDPR-aware **Analytics Engineering** pipeline modeled after a European digital wealth manager. Built on **Google BigQuery (EU)** and **dbt Core**, this project transforms raw multi-currency client ledgers, real ETF market data (`yfinance`), and daily `EUR` FX rates (also from Yahoo Finance, not official ECB reference rates) into **CFA Level I–aligned portfolio performance and risk marts**.
+An end-to-end, GDPR-aware **Analytics Engineering** pipeline modeled after a European digital wealth manager. Built on **Google BigQuery (EU)** and **dbt Core**, this project transforms raw multi-currency client ledgers, real ETF market data (`yfinance`), and daily `EUR` FX rates (also from Yahoo Finance, not official ECB reference rates) into **portfolio performance and risk marts**.
 
 All clients and transactions are synthetic. This is a portfolio project, not a certified or audited system.
 
@@ -28,11 +28,11 @@ All clients and transactions are synthetic. This is a portfolio project, not a c
 
 ---
 
-## Key Analytics Engineering & CFA Highlights
+## Key Analytics Engineering Highlights
 
 1. **Continuous Calendar Spine & Market Holiday Forward-Fill (`int_daily_prices_filled`):**
    * Uses BigQuery `GENERATE_DATE_ARRAY` and `LAST_VALUE(... IGNORE NULLS)` window functions to carry Friday closing ETF prices and FX rates across weekends and exchange holidays.
-2. **CFA-Aligned Time-Weighted Return (`int_twr_subperiods` & `mart_cfa_performance_metrics`):**
+2. **Time-Weighted Return (`int_twr_subperiods` & `mart_cfa_performance_metrics`):**
    * Eliminates distortion from external client deposits and monthly *Sparpläne* by geometrically linking daily sub-period returns: $R_t = \frac{V_{\text{end}} - (V_{\text{start}} + CF_t)}{V_{\text{start}} + CF_t}$ (external flows are treated as arriving at the start of the day).
    * Computes rolling **30-day annualized volatility** ($\sigma \times \sqrt{252}$), **Maximum Drawdown**, and **Sharpe Ratio** benchmarked against the ECB €STR risk-free rate.
 3. **Privacy by Design & Right to be Forgotten (`macros/gdpr_forget_client.sql`):**
